@@ -1020,7 +1020,21 @@ def _execute_query_uncached(req: AssistantQueryRequest):
         if author_match:
             name = author_match.group(1).strip().strip('“”\"\'')
             # The outer match has already removed a possible trailing year or decade.
-            author_venue = re.fullmatch(rf'(.+?)\s+(?:publish|have)\s+(?:({_YEAR_FILTER})\s+)?in\s+(.+)', name, re.I)
+            prefix = author_question[:author_match.start(1)]
+            # Only a perfect-tense question permits "published" here; otherwise
+            # passive venue questions ("were published in ...") would look like authors.
+            verb = (r'(?:publish(?:ed)?|have)' if re.search(r'\b(?:has|have)\s*$', prefix, re.I)
+                    else r'(?:publish|have)')
+            author_venue = re.fullmatch(
+                rf'(.+?)\s+{verb}\s+(?:({_YEAR_FILTER})\s+)?in\s+(.+)', name, re.I)
+            if not author_venue and re.search(r'\b(?:papers|publications)\s+by\s*$', prefix, re.I):
+                author_venue = re.fullmatch(
+                    rf'(.+?)\s+(?:({_YEAR_FILTER})\s+)?in\s+(.+)', name, re.I)
+                if author_venue:
+                    # A verb-less phrase may contain an exact author name with "in".
+                    found, error = _resolve('author', name)
+                    if found:
+                        return error or _paper_count_answer('author', found[0], year_from, year_to)
             if author_venue:
                 authors, error = _resolve('author', author_venue.group(1))
                 if error:
