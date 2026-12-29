@@ -1402,6 +1402,54 @@ class IntelligenceAPI(TestCase):
         self.assertEqual(missing['status'], 'not_found')
         self.assertIn('“Unknown Person”', missing['answer'])
 
+    def test_author_venue_counts_accept_published_and_by_phrases(self):
+        for suffix, count in (('', 3), (f' in {self.end}', 1), (' in 2000', 0)):
+            expected = self.ask('How many papers did New Researcher publish in New Venue' + suffix + '?')
+            self.assertEqual(expected['status'], 'answered', expected)
+            for question in (
+                    'How many papers has New Researcher published in New Venue',
+                    'Number of papers by New Researcher in New Venue',
+                    'Papers by New Researcher in New Venue'):
+                with self.subTest(question=question, suffix=suffix):
+                    actual = self.ask(question + suffix + '?')
+                    for key in ('status', 'answer', 'sources', 'calculations'):
+                        self.assertEqual(actual[key], expected[key])
+                    self.assertEqual(actual['calculations'][0]['result']['publication_count'], count)
+
+        expected = self.ask(f'How many papers did New Researcher publish in New Venue in {self.end}?')
+        for question in (
+                f'How many papers has New Researcher published in {self.end} in New Venue?',
+                f'Papers by New Researcher in {self.end} in New Venue?'):
+            with self.subTest(question=question):
+                actual = self.ask(question)
+                for key in ('status', 'answer', 'sources', 'calculations'):
+                    self.assertEqual(actual[key], expected[key])
+
+        for question, missing in (
+                ('How many papers has Unknown Person published in New Venue?', 'Unknown Person'),
+                ('Number of papers by Unknown Person in New Venue?', 'Unknown Person'),
+                ('Papers by New Researcher in Unknown Venue?', 'Unknown Venue')):
+            with self.subTest(question=question):
+                answer = self.ask(question)
+                self.assertEqual(answer['status'], 'not_found')
+                self.assertIn(f'“{missing}”', answer['answer'])
+
+    def test_author_venue_by_phrases_preserve_author_only_queries(self):
+        for year in (2005, self.end):
+            expected = self.ask(f'How many papers did New Researcher publish in {year}?')
+            actual = self.ask(f'Papers by New Researcher in {year}?')
+            self.assertEqual(expected['status'], 'answered', expected)
+            for key in ('status', 'answer', 'sources', 'calculations'):
+                self.assertEqual(actual[key], expected[key])
+            self.assertEqual([s['href'] for s in actual['sources']], ['/authors/3'])
+
+        # The entire text can also be an exact author name.
+        with duckdb.connect(str(self.use_fixture_copy())) as db:
+            db.execute("INSERT INTO authors VALUES (20, 'Researcher in Residence')")
+        actual = self.ask('Papers by Researcher in Residence?')
+        self.assertEqual(actual['status'], 'answered', actual)
+        self.assertEqual([s['href'] for s in actual['sources']], ['/authors/20'])
+
     def test_author_venue_count_accepts_year_before_or_after_venue(self):
         for period, count, bounds in (
                 (f'in {self.end}', 1, {'year_from_inclusive': self.end, 'year_to_inclusive': self.end}),
